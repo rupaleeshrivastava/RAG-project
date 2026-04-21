@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RAG Document Assistant</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        .upload-area {
+            border: 2px dashed #dee2e6;
+            border-radius: 10px;
+            padding: 40px;
+            text-align: center;
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+        .upload-area:hover {
+            border-color: #007bff;
+            background-color: #f8f9fa;
+        }
+        .upload-area.dragover {
+            border-color: #007bff;
+            background-color: #e3f2fd;
+        }
+        .source-item {
+            background-color: #f8f9fa;
+            border-left: 4px solid #007bff;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 5px;
+        }
+        .answer-box {
+            background-color: #e8f5e8;
+            border-left: 4px solid #28a745;
+            padding: 20px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+        .loading-spinner {
+            display: none;
+        }
+        .stats-card {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border-radius: 10px;
+            padding: 20px;
+            margin: 10px 0;
+        }
+        .document-card {
+            border: 1px solid #dee2e6;
+            border-radius: 8px;
+            padding: 15px;
+            margin: 10px 0;
+            transition: all 0.3s ease;
+        }
+        .document-card:hover {
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+        }
+        .query-history {
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        .query-item {
+            padding: 10px;
+            border-bottom: 1px solid #eee;
+            cursor: pointer;
+        }
+        .query-item:hover {
+            background-color: #f8f9fa;
+        }
+    </style>
+</head>
+<body>
+    <div class="container mt-4">
+        <header class="text-center mb-5">
+            <h1 class="display-4">
+                <i class="fas fa-file-alt"></i>
+                RAG Document Assistant
+            </h1>
+            <p class="lead">Upload documents and ask questions to get AI-powered answers</p>
+        </header>
+
+        <!-- Statistics Section -->
+        <div class="row mb-4" id="statsSection">
+            <div class="col-md-4">
+                <div class="stats-card">
+                    <h5><i class="fas fa-database"></i> Database Stats</h5>
+                    <div id="dbStats">
+                        <p>Total Documents: <span id="totalDocs">0</span></p>
+                        <p>Total Chunks: <span id="totalChunks">0</span></p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="stats-card">
+                    <h5><i class="fas fa-cog"></i> Configuration</h5>
+                    <div id="configStatus">
+                        <p>OpenAI: <span id="openaiStatus" class="badge bg-secondary">Not Configured</span></p>
+                        <p>Vector DB: <span class="badge bg-success">Active</span></p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="stats-card">
+                    <h5><i class="fas fa-history"></i> Recent Queries</h5>
+                    <div id="queryHistory" class="query-history">
+                        <p class="text-muted">No queries yet</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Upload Section -->
+        <div class="row mb-5">
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header">
+                        <h5><i class="fas fa-upload"></i> Upload Documents</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="upload-area" id="uploadArea">
+                            <i class="fas fa-cloud-upload-alt fa-3x text-muted mb-3"></i>
+                            <p>Drag & drop files here or click to browse</p>
+                            <p class="text-muted small">Supported formats: PDF, DOCX, TXT (Max 50MB)</p>
+                            <input type="file" id="fileInput" multiple accept=".pdf,.docx,.txt" style="display: none;">
+                        </div>
+                        <div id="uploadProgress" class="mt-3" style="display: none;">
+                            <div class="progress">
+                                <div class="progress-bar" role="progressbar" style="width: 0%"></div>
+                            </div>
+                            <p class="mt-2 text-center" id="uploadStatus">Uploading...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header">
+                        <h5><i class="fas fa-list"></i> Uploaded Documents</h5>
+                    </div>
+                    <div class="card-body">
+                        <div id="documentsList">
+                            <p class="text-muted">No documents uploaded yet</p>
+                        </div>
+                        <button class="btn btn-sm btn-outline-danger mt-2" onclick="clearAllDocuments()">
+                            <i class="fas fa-trash"></i> Clear All
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Query Section -->
+        <div class="row">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header">
+                        <h5><i class="fas fa-question-circle"></i> Ask Questions</h5>
+                    </div>
+                    <div class="card-body">
+                        <form id="queryForm">
+                            <div class="input-group mb-3">
+                                <input type="text" class="form-control" id="questionInput" 
+                                       placeholder="Ask a question about your documents..." required>
+                                <button class="btn btn-primary" type="submit">
+                                    <i class="fas fa-search"></i> Ask
+                                </button>
+                            </div>
+                        </form>
+                        
+                        <div class="loading-spinner text-center" id="loadingSpinner">
+                            <div class="spinner-border text-primary" role="status">
+                                <span class="visually-hidden">Loading...</span>
+                            </div>
+                            <p class="mt-2">Processing your question...</p>
+                        </div>
+                        
+                        <div id="answerSection" style="display: none;">
+                            <div class="answer-box">
+                                <h6><i class="fas fa-robot"></i> Answer:</h6>
+                                <div id="answerText"></div>
+                            </div>
+                            
+                            <div id="sourcesSection">
+                                <h6><i class="fas fa-book"></i> Sources:</h6>
+                                <div id="sourcesList"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        let queryHistory = [];
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', function() {
+            loadStats();
+            loadDocuments();
+            setupEventListeners();
+        });
+
+        function setupEventListeners() {
+            // File upload
+            const uploadArea = document.getElementById('uploadArea');
+            const fileInput = document.getElementById('fileInput');
+            
+            uploadArea.addEventListener('click', () => fileInput.click());
+            
+            uploadArea.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                uploadArea.classList.add('dragover');
+            });
+            
+            uploadArea.addEventListener('dragleave', () => {
+                uploadArea.classList.remove('dragover');
+            });
+            
+            uploadArea.addEventListener('drop', (e) => {
+                e.preventDefault();
+                uploadArea.classList.remove('dragover');
+                handleFiles(e.dataTransfer.files);
+            });
+            
+            fileInput.addEventListener('change', (e) => {
+                handleFiles(e.target.files);
+            });
+            
+            // Query form
+            document.getElementById('queryForm').addEventListener('submit', handleQuery);
+        }
+
+        async function handleFiles(files) {
+            for (let file of files) {
+                await uploadFile(file);
+            }
+            loadDocuments();
+            loadStats();
+        }
+
+        async function uploadFile(file) {
+            const formData = new FormData();
+            formData.append('file', file);
+            
+            const uploadProgress = document.getElementById('uploadProgress');
+            const uploadStatus = document.getElementById('uploadStatus');
+            
+            uploadProgress.style.display = 'block';
+            uploadStatus.textContent = `Uploading ${file.name}...`;
+            
+            try {
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    uploadStatus.innerHTML = `<i class="fas fa-check text-success"></i> ${file.name} uploaded successfully!`;
+                    setTimeout(() => {
+                        uploadProgress.style.display = 'none';
+                    }, 2000);
+                } else {
+                    throw new Error(result.detail || 'Upload failed');
+                }
+            } catch (error) {
+                uploadStatus.innerHTML = `<i class="fas fa-times text-danger"></i> Error: ${error.message}`;
+                setTimeout(() => {
+                    uploadProgress.style.display = 'none';
+                }, 3000);
+            }
+        }
+
+        async function handleQuery(e) {
+            e.preventDefault();
+            
+            const question = document.getElementById('questionInput').value;
+            if (!question.trim()) return;
+            
+            const loadingSpinner = document.getElementById('loadingSpinner');
+            const answerSection = document.getElementById('answerSection');
+            
+            loadingSpinner.style.display = 'block';
+            answerSection.style.display = 'none';
+            
+            try {
+                const response = await fetch('/query', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: `question=${encodeURIComponent(question)}`
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    displayAnswer(result);
+                    addToQueryHistory(question);
+                } else {
+                    throw new Error(result.detail || 'Query failed');
+                }
+            } catch (error) {
+                alert('Error: ' + error.message);
+            } finally {
+                loadingSpinner.style.display = 'none';
+            }
+        }
+
+        function displayAnswer(result) {
+            const answerSection = document.getElementById('answerSection');
+            const answerText = document.getElementById('answerText');
+            const sourcesList = document.getElementById('sourcesList');
+            
+            answerText.textContent = result.answer;
+            
+            // Display sources
+            sourcesList.innerHTML = '';
+            result.sources.forEach((source, index) => {
+                const sourceDiv = document.createElement('div');
+                sourceDiv.className = 'source-item';
+                sourceDiv.innerHTML = `
+                    <h6><i class="fas fa-file"></i> ${source.file_name} (Chunk ${source.chunk_index + 1})</h6>
+                    <p class="mb-1">${source.snippet}</p>
+                    <small class="text-muted">Similarity: ${(source.similarity * 100).toFixed(1)}%</small>
+                `;
+                sourcesList.appendChild(sourceDiv);
+            });
+            
+            answerSection.style.display = 'block';
+        }
+
+        function addToQueryHistory(question) {
+            queryHistory.unshift(question);
+            if (queryHistory.length > 10) queryHistory.pop();
+            
+            const historyDiv = document.getElementById('queryHistory');
+            historyDiv.innerHTML = queryHistory.map((q, index) => 
+                `<div class="query-item" onclick="setQuery('${q}')">${q}</div>`
+            ).join('');
+        }
+
+        function setQuery(question) {
+            document.getElementById('questionInput').value = question;
+        }
+
+        async function loadDocuments() {
+            try {
+                const response = await fetch('/documents');
+                const result = await response.json();
+                
+                if (result.success) {
+                    displayDocuments(result.documents);
+                }
+            } catch (error) {
+                console.error('Error loading documents:', error);
+            }
+        }
+
+        function displayDocuments(documents) {
+            const documentsList = document.getElementById('documentsList');
+            
+            if (documents.length === 0) {
+                documentsList.innerHTML = '<p class="text-muted">No documents uploaded yet</p>';
+                return;
+            }
+            
+            documentsList.innerHTML = documents.map(doc => `
+                <div class="document-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <h6><i class="fas fa-file"></i> ${doc.file_name}</h6>
+                            <small class="text-muted">Type: ${doc.file_type} | Chunks: ${doc.chunk_count}</small>
+                        </div>
+                        <button class="btn btn-sm btn-outline-danger" onclick="deleteDocument('${doc.document_id}')">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        async function deleteDocument(documentId) {
+            if (!confirm('Are you sure you want to delete this document?')) return;
+            
+            try {
+                const response = await fetch(`/documents/${documentId}`, {
+                    method: 'DELETE'
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    loadDocuments();
+                    loadStats();
+                } else {
+                    alert('Error: ' + result.detail);
+                }
+            } catch (error) {
+                alert('Error: ' + error.message);
+            }
+        }
+
+        async function clearAllDocuments() {
+            if (!confirm('Are you sure you want to delete all documents? This cannot be undone.')) return;
+            
+            try {
+                const response = await fetch('/clear', {
+                    method: 'DELETE'
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    loadDocuments();
+                    loadStats();
+                    document.getElementById('answerSection').style.display = 'none';
+                } else {
+                    alert('Error: ' + result.detail);
+                }
+            } catch (error) {
+                alert('Error: ' + error.message);
+            }
+        }
+
+        async function loadStats() {
+            try {
+                const response = await fetch('/stats');
+                const result = await response.json();
+                
+                if (result.success) {
+                    // Update database stats
+                    document.getElementById('totalDocs').textContent = result.database_stats.total_documents;
+                    document.getElementById('totalChunks').textContent = result.database_stats.total_chunks;
+                    
+                    // Update configuration status
+                    const openaiStatus = document.getElementById('openaiStatus');
+                    if (result.configuration.openai_configured) {
+                        openaiStatus.className = 'badge bg-success';
+                        openaiStatus.textContent = 'Configured';
+                    } else {
+                        openaiStatus.className = 'badge bg-warning';
+                        openaiStatus.textContent = 'Not Configured';
+                    }
+                }
+            } catch (error) {
+                console.error('Error loading stats:', error);
+            }
+        }
+    </script>
+</body>
+</html>
